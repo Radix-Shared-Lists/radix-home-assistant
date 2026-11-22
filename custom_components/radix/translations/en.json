@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Radix",
+        "description": "In Radix, open Tokens, create a token that allows \"Home Assistant and lists\", and paste it here.",
+        "data": { "url": "Radix address", "token": "Personal token" }
+      },
+      "reauth_confirm": {
+        "title": "Radix needs a new token",
+        "description": "The token was revoked, expired, or does not allow \"Home Assistant and lists\". Create a new one in Radix (Tokens) and paste it here.",
+        "data": { "token": "Personal token" }
+      }
+    },
+    "error": {
+      "invalid_auth": "Radix refused that token. Use a personal token that allows \"Home Assistant and lists\".",
+      "cannot_connect": "Could not reach Radix at that address.",
+      "insecure_url": "Use an https:// address. Radix sends your token with every request."
+    },
+    "abort": {
+      "already_configured": "This Radix user is already set up.",
+      "reauth_successful": "The token was replaced.",
+      "unique_id_mismatch": "That token belongs to a different Radix user."
+    }
+  },
+  "options": {
+    "step": {
+      "init": { "menu_options": { "add_import": "Import from another to-do list", "remove_import": "Stop an import" } },
+      "add_import": {
+        "title": "Import into Radix",
+        "description": "New items on the source to-do list are added to the Radix list, then removed from the source.",
+        "data": { "source": "Source to-do list", "list_id": "Radix list" }
+      },
+      "remove_import": { "data": { "sources": "Imports to stop" } }
+    },
+    "error": { "own_entity": "Choose a to-do list that is not one of Radix's own." },
+    "abort": {
+      "import_not_entitled": "Your Radix account does not include list import. Ask an account owner.",
+      "no_imports": "There are no imports to stop.",
+      "cannot_connect": "Could not reach Radix."
+    }
+  }
+}
