@@ -1,10 +1,99 @@
 """V1 spec §7.2: due from the kind's `due` field; the other visible fields as read-only "Label: value" lines.
 
-Mirrors the API's FieldDisplay: Yes/No, option labels, member names. An odd value reads as its raw text, never an error."""
+Mirrors the API's FieldDisplay (and FieldDisplay.Plain for rich text): Yes/No, option labels, member names, and the
+item-fields-and-details types. An odd value reads as its raw text, never an error.
+
+`strip_markdown` is the line-based plain projection of Markdown. It runs the same fixture as the API's MarkdownPlain.Strip
+(tests/fixtures/plain-projection.json), so change both together."""
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Any
+
+ZERO_DECIMAL = {"JPY", "KRW"}
+
+_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
+_QUOTE = re.compile(r"^\s*>\s?")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
+_BULLET = re.compile(r"^(\s*)[-*+]\s+(?:\[[ xX]\]\s+)?")
+_TOKEN = re.compile(r"(`[^`]+`|\\[\\`*_{}\[\]()#+\-.!|>~])")
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_AUTOLINK = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
+_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_STAR = re.compile(r"\*(?=\S)(.+?)(?<=\S)\*")
+_UNDERSCORE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
+_STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
+_BLANKS = re.compile(r"\n{3,}")
+
+
+def _emphasis(s: str) -> str:
+    if not s:
+        return s
+    s = _IMAGE.sub(r"\1", s)
+    s = _LINK.sub(r"\1", s)
+    s = _AUTOLINK.sub(r"\1", s)
+    s = _STRONG.sub(r"\2", s)
+    s = _STAR.sub(r"\1", s)
+    s = _UNDERSCORE.sub(r"\1", s)
+    return _STRIKE.sub(r"\1", s)
+
+
+def _inline(line: str) -> str:
+    out: list[str] = []
+    last = 0
+    for token in _TOKEN.finditer(line):
+        out.append(_emphasis(line[last:token.start()]))
+        out.append(token.group()[1:-1] if token.group()[0] == "`" else token.group()[1:])
+        last = token.end()
+    out.append(_emphasis(line[last:]))
+    return "".join(out)
+
+
+def strip_markdown(md: str) -> str:
+    lines = md.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    output: list[str] = []
+    in_fence = False
+    for raw in lines:
+        trimmed = raw.lstrip()
+        if trimmed.startswith("```") or trimmed.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            output.append(raw)
+            continue
+        if _TABLE_SEPARATOR.match(raw):
+            continue
+        line = raw.rstrip()
+        while _QUOTE.match(line):
+            line = _QUOTE.sub("", line, count=1)
+        line = _HEADING.sub("", line, count=1)
+        line = _BULLET.sub(lambda m: m.group(1) + "\u2022 ", line, count=1)
+        if line.lstrip().startswith("|"):
+            row = line.strip()
+            if row.startswith("|"):
+                row = row[1:]
+            if row.endswith("|"):
+                row = row[:-1]
+            line = " \u00b7 ".join(c.strip() for c in row.split("|"))
+        output.append(_inline(line))
+    return _BLANKS.sub("\n\n", "\n".join(output)).strip()
+
+
+def format_duration(minutes: int) -> str:
+    hours, rest = divmod(minutes, 60)
+    if hours == 0:
+        return f"{rest}m"
+    return f"{hours}h" if rest == 0 else f"{hours}h {rest}m"
+
+
+def _number(value: float) -> str:
+    return f"{value:.10f}".rstrip("0").rstrip(".")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def role_field(kind: dict, role: str) -> dict | None:
@@ -27,7 +116,20 @@ def format_value(field: dict, value: Any, people: list[dict]) -> str | None:
     if kind == "number" and isinstance(value, (int, float)) and not isinstance(value, bool):
         if value != value or abs(value) == float("inf"):
             return str(value)
-        return f"{value:.10f}".rstrip("0").rstrip(".")
+        return _number(value)
+    if kind == "rich_text" and isinstance(value, str):
+        return strip_markdown(value)
+    if kind == "integer" and _is_number(value) and value == value and abs(value) != float("inf") and value == int(value):
+        return f"{int(value):,}"
+    if kind == "percent" and _is_number(value) and value == value and abs(value) != float("inf"):
+        return _number(value) + "%"
+    if kind == "currency" and _is_number(value) and value == value and abs(value) != float("inf"):
+        code = field.get("currency") or "USD"
+        return f"{code} {value:.{0 if code in ZERO_DECIMAL else 2}f}"
+    if kind == "rating" and _is_number(value) and value == int(value):
+        return f"{int(value)}/5"
+    if kind == "duration" and _is_number(value) and value == int(value):
+        return format_duration(int(value))
     if kind == "choice":
         if field.get("multi"):
             return ", ".join(_label(field, v) for v in value) if isinstance(value, list) else str(value)
