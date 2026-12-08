@@ -103,6 +103,15 @@ class RadixTodoList(CoordinatorEntity[RadixCoordinator], TodoListEntity):
             if err.status != 404:  # 404: already gone from Radix, which is what was asked for
                 raise
 
+    async def _update_if_present(self, uid: str, changes: dict[str, Any]) -> None:
+        try:
+            await self.coordinator.client.update_item(uid, **changes)
+        except RadixApiError as err:
+            # 404: the item is gone, e.g. a list that clears checked items already removed it. Checking it is then done;
+            # any other change to it has nothing left to land on. The refresh after this drops it from HA.
+            if err.status != 404:
+                raise
+
     # Each write refreshes afterwards even when it fails partway (spec §6.2): HA must show what Radix now holds.
     async def async_create_todo_item(self, item: TodoItem) -> None:
         try:
@@ -121,7 +130,7 @@ class RadixTodoList(CoordinatorEntity[RadixCoordinator], TodoListEntity):
             if item.status is not None and (current is None or (item.status == TodoItemStatus.COMPLETED) != current["checked"]):
                 changes["checked"] = item.status == TodoItemStatus.COMPLETED
             if changes:
-                await self._call(self.coordinator.client.update_item(item.uid, **changes))
+                await self._call(self._update_if_present(item.uid, changes))
         finally:
             await self.coordinator.async_request_refresh()
 

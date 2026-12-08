@@ -16,7 +16,13 @@ ZERO_DECIMAL = {"JPY", "KRW"}
 _TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
 _QUOTE = re.compile(r"^\s*>\s?")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
-_BULLET = re.compile(r"^(\s*)[-*+]\s+(?:\[[ xX]\]\s+)?")
+_BULLET = re.compile(r"^(\s*)[-*+]\s+(?:\[([ xX])\]\s+)?")
+# A thematic break: three or more of one of -, *, _, spaces allowed between them.
+_RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+# A link reference definition, [label]: destination "optional title".
+_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*\S+.*$")
+_FULL_REFERENCE = re.compile(r"(!?)\[([^\]]+)\]\[([^\]]*)\]")
+_SHORTCUT_REFERENCE = re.compile(r"(!?)\[([^\]]+)\](?!\[|\(|:)")
 _TOKEN = re.compile(r"(`[^`]+`|\\[\\`*_{}\[\]()#+\-.!|>~])")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
@@ -28,11 +34,41 @@ _STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _BLANKS = re.compile(r"\n{3,}")
 
 
-def _emphasis(s: str) -> str:
+def _ref_label(s: str) -> str:
+    return re.sub(r"\s+", " ", s.strip()).lower()
+
+
+def _is_fence(raw: str) -> bool:
+    trimmed = raw.lstrip()
+    return trimmed.startswith("```") or trimmed.startswith("~~~")
+
+
+def _definitions(lines: list[str]) -> set[str]:
+    labels: set[str] = set()
+    in_fence = False
+    for raw in lines:
+        if _is_fence(raw):
+            in_fence = not in_fence
+        elif not in_fence and (m := _DEFINITION.match(raw)):
+            labels.add(_ref_label(m.group(1)))
+    return labels
+
+
+def _marker(box: str | None) -> str:
+    if box is None:
+        return "\u2022 "
+    return "\u2610 " if box == " " else "\u2611 "
+
+
+def _emphasis(s: str, labels: set[str]) -> str:
     if not s:
         return s
     s = _IMAGE.sub(r"\1", s)
     s = _LINK.sub(r"\1", s)
+    if labels:
+        # [text][ref] and [text][] (the text is the label), then a bare [ref]; a label with no definition stays as typed.
+        s = _FULL_REFERENCE.sub(lambda m: m.group(2) if _ref_label(m.group(3) or m.group(2)) in labels else m.group(0), s)
+        s = _SHORTCUT_REFERENCE.sub(lambda m: m.group(2) if _ref_label(m.group(2)) in labels else m.group(0), s)
     s = _AUTOLINK.sub(r"\1", s)
     s = _STRONG.sub(r"\2", s)
     s = _STAR.sub(r"\1", s)
@@ -40,36 +76,36 @@ def _emphasis(s: str) -> str:
     return _STRIKE.sub(r"\1", s)
 
 
-def _inline(line: str) -> str:
+def _inline(line: str, labels: set[str]) -> str:
     out: list[str] = []
     last = 0
     for token in _TOKEN.finditer(line):
-        out.append(_emphasis(line[last:token.start()]))
+        out.append(_emphasis(line[last:token.start()], labels))
         out.append(token.group()[1:-1] if token.group()[0] == "`" else token.group()[1:])
         last = token.end()
-    out.append(_emphasis(line[last:]))
+    out.append(_emphasis(line[last:], labels))
     return "".join(out)
 
 
 def strip_markdown(md: str) -> str:
     lines = md.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     output: list[str] = []
+    labels = _definitions(lines)
     in_fence = False
     for raw in lines:
-        trimmed = raw.lstrip()
-        if trimmed.startswith("```") or trimmed.startswith("~~~"):
+        if _is_fence(raw):
             in_fence = not in_fence
             continue
         if in_fence:
             output.append(raw)
             continue
-        if _TABLE_SEPARATOR.match(raw):
+        if _TABLE_SEPARATOR.match(raw) or _RULE.match(raw) or _DEFINITION.match(raw):
             continue
         line = raw.rstrip()
         while _QUOTE.match(line):
             line = _QUOTE.sub("", line, count=1)
         line = _HEADING.sub("", line, count=1)
-        line = _BULLET.sub(lambda m: m.group(1) + "\u2022 ", line, count=1)
+        line = _BULLET.sub(lambda m: m.group(1) + _marker(m.group(2)), line, count=1)
         if line.lstrip().startswith("|"):
             row = line.strip()
             if row.startswith("|"):
@@ -77,7 +113,7 @@ def strip_markdown(md: str) -> str:
             if row.endswith("|"):
                 row = row[:-1]
             line = " \u00b7 ".join(c.strip() for c in row.split("|"))
-        output.append(_inline(line))
+        output.append(_inline(line, labels))
     return _BLANKS.sub("\n\n", "\n".join(output)).strip()
 
 

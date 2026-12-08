@@ -26,6 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 _ID_NAMESPACE = uuid.UUID("5f0c2a54-93b9-4a52-9c0e-6d8b1f7e2a10")
 _INVALID_TEXT = "item-text-invalid"
 _ID_CONFLICT = "item-id-conflict"
+# A list set to clear checked items removed this item after it was added and checked: it must never come back.
+_CLEARED = "item-cleared"
 # Uids kept per source whose removal from the source was confirmed, each with the generation its item was added under.
 MAX_REMOVED = 2000
 
@@ -180,6 +182,8 @@ class RadixImporter:
             elif err.status == 409 and err.code == _ID_CONFLICT:
                 # The id is ours alone (uuid5 of this entry, source, uid and generation), so Radix already holds this item.
                 _LOGGER.warning("Radix already holds item %s from %s under its id; it is removed from the source", one["uid"], source)
+            elif err.status == 409 and err.code == _CLEARED:
+                _LOGGER.info("Radix already got and cleared item %s from %s; it is removed from the source", one["uid"], source)
             else:
                 raise
 
@@ -193,7 +197,7 @@ class RadixImporter:
             await self._add(source, list_id, batch, gens)
             return
         except RadixApiError as err:
-            if err.code not in (_INVALID_TEXT, _ID_CONFLICT):
+            if err.code not in (_INVALID_TEXT, _ID_CONFLICT, _CLEARED):
                 raise
         for one, gen in zip(batch, gens):
             await self._add_single(source, list_id, one, gen)
