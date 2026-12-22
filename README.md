@@ -18,7 +18,7 @@ repository (category **Integration**).
 
 ## Set up
 
-1. In Radix, open **Settings → Integrations**. Under **New token**, name it (for example "Home Assistant"), tick
+1. In Radix, open **Settings → Apps and tokens**. Under **New token**, name it (for example "Home Assistant"), tick
    **Home Assistant and lists**, and choose **Create token**. Copy it: Radix shows it only once.
 2. In Home Assistant, open **Settings → Devices & services → Add integration → Radix**. Enter `https://radix.ruggles.us`
    and the token.
